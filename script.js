@@ -27,6 +27,17 @@ const SPACE_WIDTH = 100;
 const LINE_GAP = 46;
 const MAX_TYPED = 80;
 
+const PAGE = { r: 243, g: 234, b: 215 };
+const SHADES = [
+  [224, 179, 166], [205, 125, 140], [197, 118, 124], [202, 126, 132], [210, 141, 151], [196, 142, 163], [224, 178, 162],
+  [144, 66, 80], [120, 54, 67], [128, 69, 92], [125, 66, 92], [131, 71, 99], [122, 51, 87], [205, 131, 149],
+  [109, 41, 70], [115, 50, 66], [138, 84, 107], [141, 84, 105], [139, 77, 89], [99, 34, 59], [114, 51, 78],
+  [126, 110, 66], [144, 129, 88], [160, 149, 107], [164, 153, 109], [163, 152, 109], [131, 115, 71], [124, 108, 64],
+  [218, 183, 150], [145, 98, 78], [142, 103, 89], [164, 121, 101], [206, 156, 129], [207, 154, 120], [225, 189, 175],
+  [238, 214, 190], [242, 222, 204], [236, 209, 197], [230, 197, 188], [228, 193, 185], [209, 169, 188], [188, 157, 147],
+  [246, 228, 211], [245, 222, 206], [242, 217, 196], [239, 212, 190], [235, 210, 196], [189, 137, 146], [188, 140, 162],
+].map(([r, g, b]) => ({ r, g, b }));
+
 const GLYPHS = {
   a: { outlines: [11], holes: [34], x: 0, top: 83.5, w: 136.9, h: 209, baseline: TOP_BASELINE },
   b: { outlines: [7], holes: [33], x: 171.7, top: 0.8, w: 131.1, h: 244.2, baseline: TOP_BASELINE },
@@ -67,6 +78,7 @@ const PUNCT_PATHS = {
 
 const canvas = document.querySelector("#letters");
 const keyboard = document.querySelector("#keyboard");
+const tryIt = document.querySelector("#try-it");
 const ctx = canvas.getContext("2d");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -79,8 +91,17 @@ let building = false;
 let rebuildQueued = false;
 let rebuildTimer = 0;
 let typed = "";
+let caretIndex = 0;
 let keyboardOpen = false;
 let caretMark = null;
+let writingHits = null;
+let ground = { ...PAGE };
+let groundFrom = { ...PAGE };
+let groundTo = { ...PAGE };
+let shiftStart = 0;
+let shiftDuration = 0;
+let paintedGround = "";
+const T_KERN = new Map();
 
 prepareGlyphs();
 
@@ -97,6 +118,88 @@ function prepareGlyphs() {
     glyph.rise = glyph.baseline - glyph.top;
     glyph.drop = glyph.top + glyph.h - glyph.baseline;
   });
+  buildTKerning();
+}
+
+function glyphInk(glyph) {
+  const scale = 0.25;
+  const w = Math.max(1, Math.ceil(glyph.w * scale));
+  const h = Math.max(1, Math.ceil(glyph.h * scale));
+  const surface = document.createElement("canvas");
+  surface.width = w;
+  surface.height = h;
+  const draw = surface.getContext("2d", { willReadFrequently: true });
+  draw.setTransform(scale, 0, 0, scale, -glyph.x * scale, -glyph.top * scale);
+  draw.fillStyle = "#000";
+  glyph.outlinePaths.forEach((path) => draw.fill(path));
+  if (glyph.holePaths.length) {
+    draw.globalCompositeOperation = "destination-out";
+    glyph.holePaths.forEach((path) => draw.fill(path));
+  }
+  const data = draw.getImageData(0, 0, w, h).data;
+  const left = new Int16Array(h);
+  const right = new Int16Array(h);
+  left.fill(-1);
+  right.fill(-1);
+  for (let y = 0; y < h; y += 1) {
+    const row = y * w;
+    for (let x = 0; x < w; x += 1) {
+      if (data[(row + x) * 4 + 3] > 24) {
+        if (left[y] < 0) left[y] = x;
+        right[y] = x;
+      }
+    }
+  }
+  return { left, right, h, scale, top: glyph.top, baseline: glyph.baseline, advance: glyph.w };
+}
+
+function edgeAt(profile, side, rise) {
+  const y = Math.round((profile.baseline - rise - profile.top) * profile.scale);
+  if (y < 0 || y >= profile.h) return null;
+  const ink = side === "left" ? profile.left[y] : profile.right[y];
+  if (ink < 0) return null;
+  return side === "left" ? ink / profile.scale : profile.advance - ink / profile.scale;
+}
+
+function buildTKerning() {
+  const profiles = {};
+  Object.entries(GLYPHS).forEach(([character, glyph]) => {
+    profiles[character] = glyphInk(glyph);
+  });
+  const stem = profiles.t;
+  const target = 20;
+  Object.keys(GLYPHS).forEach((next) => {
+    let nearest = Infinity;
+    for (let rise = -90; rise <= 230; rise += 3) {
+      const right = edgeAt(stem, "right", rise);
+      const left = edgeAt(profiles[next], "left", rise);
+      if (right == null || left == null) continue;
+      nearest = Math.min(nearest, right + left);
+    }
+    if (!Number.isFinite(nearest)) return;
+    // A large nearest gap is the empty air under the crossbar, not a real
+    // collision. Pulling those letters in jammed them against the t.
+    // h meets the bar itself, and that spacing stays.
+    if (nearest > 40) return;
+    let adjust = target - LETTER_GAP - nearest;
+    if (adjust > 0) adjust = 0;
+    if (adjust < -110) adjust = -110;
+    if (adjust <= -1) T_KERN.set(next, adjust);
+  });
+}
+
+function letterGap(prev, next) {
+  let adjust = 0;
+  if (prev.char === "t") {
+    // Letters that reach the crossbar, like h, keep the fitted gap.
+    // Every other letter sits past the end of the bar so the tinsel clears.
+    adjust = T_KERN.has(next.char) ? T_KERN.get(next.char) : next.glyph.punct ? 0 : 56;
+  }
+  if (next.char === "t" && prev.char !== "h" && !prev.glyph.punct) {
+    adjust += 52;
+  }
+  const base = prev.glyph.punct || next.glyph.punct ? 14 : LETTER_GAP;
+  return base + adjust;
 }
 
 function hash(n) {
@@ -353,76 +456,126 @@ function usableCharacters(text) {
   return [...text.toLowerCase()].filter((character) => character === "\n" || character === " " || GLYPHS[character]);
 }
 
-function wordWidth(glyphs) {
-  return glyphs.reduce((sum, glyph, index) => sum + glyph.w + (index ? (glyph.punct ? 14 : LETTER_GAP) : 0), 0);
+function wordWidth(items) {
+  return items.reduce((sum, item, index) => {
+    const gap = index ? letterGap(items[index - 1], item) : 0;
+    return sum + item.glyph.w + gap;
+  }, 0);
 }
 
-function wrapText(characters, maxWidth) {
-  const words = [];
+function wrapText(text, maxWidth) {
+  const tokens = [];
   let word = [];
 
-  characters.forEach((character) => {
+  [...text].forEach((character, index) => {
     if (character === "\n" || character === " ") {
-      if (word.length) words.push(word);
+      if (word.length) tokens.push(word);
       word = [];
-      if (character === "\n") words.push(null);
+      tokens.push(character === "\n" ? { break: true, index } : { space: true, index });
       return;
     }
-    word.push(GLYPHS[character]);
+    if (!GLYPHS[character]) return;
+    word.push({ glyph: GLYPHS[character], char: character, index });
   });
-  if (word.length) words.push(word);
+  if (word.length) tokens.push(word);
 
   const lines = [];
   let line = [];
   let width = 0;
+  let pendingSpace = false;
 
-  function commit() {
-    lines.push(line);
+  function commit(breakIndex) {
+    lines.push({ items: line, breakIndex: breakIndex ?? null, startIndex: null });
     line = [];
     width = 0;
+    pendingSpace = false;
   }
 
-  words.forEach((entry) => {
-    if (entry === null) {
-      commit();
+  tokens.forEach((token) => {
+    if (token.break) {
+      commit(token.index);
+      return;
+    }
+    if (token.space) {
+      pendingSpace = true;
       return;
     }
 
-    const entryWidth = wordWidth(entry);
-    if (line.length && width + SPACE_WIDTH + entryWidth > maxWidth) commit();
+    const entryWidth = wordWidth(token);
+    const gap = line.length && pendingSpace ? SPACE_WIDTH : 0;
+    if (line.length && width + gap + entryWidth > maxWidth) commit(null);
 
-    let x = line.length ? width + SPACE_WIDTH : 0;
-    entry.forEach((glyph, index) => {
-      if (index) x += glyph.punct ? 14 : LETTER_GAP;
-      line.push({ glyph, x });
-      x += glyph.w;
+    let x = line.length ? width + (pendingSpace ? SPACE_WIDTH : 0) : 0;
+    pendingSpace = false;
+    token.forEach((item, index) => {
+      if (index) x += letterGap(token[index - 1], item);
+      line.push({ glyph: item.glyph, index: item.index, x });
+      x += item.glyph.w;
     });
     width = x;
   });
 
-  if (line.length || !lines.length) lines.push(line);
+  if (line.length || !lines.length) commit(null);
+  else if (lines.length && lines[lines.length - 1].breakIndex != null) {
+    lines.push({
+      items: [],
+      breakIndex: null,
+      startIndex: lines[lines.length - 1].breakIndex + 1,
+    });
+  }
   return lines;
 }
 
 function lineWidth(line) {
-  if (!line.length) return 0;
-  const last = line[line.length - 1];
+  if (!line.items.length) return 0;
+  const last = line.items[line.items.length - 1];
   return last.x + last.glyph.w;
 }
 
+function lineSlots(line, baseline, blockWidth) {
+  const slots = [];
+  const rise = line.items.reduce((max, item) => Math.max(max, item.glyph.rise), 150);
+
+  line.items.forEach((item, itemIndex) => {
+    slots.push({ index: item.index, x: item.x, baseline, h: item.glyph.h });
+    if (itemIndex === line.items.length - 1) {
+      slots.push({
+        index: item.index + 1,
+        x: item.x + item.glyph.w,
+        baseline,
+        h: item.glyph.h,
+      });
+    }
+  });
+
+  if (!line.items.length) {
+    const index = line.breakIndex != null ? line.breakIndex : line.startIndex;
+    if (index != null) slots.push({ index, x: blockWidth / 2, baseline, h: rise });
+  } else if (line.breakIndex != null && line.breakIndex !== line.items[line.items.length - 1].index + 1) {
+    const last = line.items[line.items.length - 1];
+    slots.push({
+      index: line.breakIndex,
+      x: last.x + last.glyph.w,
+      baseline,
+      h: last.glyph.h,
+    });
+  }
+
+  return slots;
+}
+
 function composeText(text, boxWidth, boxHeight) {
-  const characters = usableCharacters(text);
   const widest = Math.max(...Object.values(GLYPHS).map((glyph) => glyph.w));
-  const looseWidth = Math.max(widest, ...wrapText(characters, 1e9).map(lineWidth));
+  const looseWidth = Math.max(widest, ...wrapText(text, 1e9).map(lineWidth));
   let best = null;
   const step = Math.max(28, looseWidth / 32);
 
   for (let maxWidth = widest; maxWidth <= looseWidth + step; maxWidth += step) {
-    const lines = wrapText(characters, maxWidth);
+    const lines = wrapText(text, maxWidth);
     const blockWidth = Math.max(1, ...lines.map(lineWidth));
     lines.forEach((line) => {
       const offset = (blockWidth - lineWidth(line)) / 2;
-      line.forEach((item) => {
+      line.items.forEach((item) => {
         item.x += offset;
       });
     });
@@ -432,17 +585,19 @@ function composeText(text, boxWidth, boxHeight) {
     let minY = Infinity;
     let maxY = -Infinity;
     const placed = [];
+    const slots = [];
 
     lines.forEach((line, index) => {
-      const rise = line.reduce((max, item) => Math.max(max, item.glyph.rise), 150);
-      const drop = line.reduce((max, item) => Math.max(max, item.glyph.drop), 24);
+      const rise = line.items.reduce((max, item) => Math.max(max, item.glyph.rise), 150);
+      const drop = line.items.reduce((max, item) => Math.max(max, item.glyph.drop), 24);
       if (index > 0) baseline += previousDrop + LINE_GAP + rise;
-      line.forEach((item) => {
+      line.items.forEach((item) => {
         const top = baseline - item.glyph.rise;
         minY = Math.min(minY, top);
         maxY = Math.max(maxY, top + item.glyph.h);
         placed.push({ glyph: item.glyph, x: item.x, baseline });
       });
+      slots.push(...lineSlots(line, baseline, blockWidth));
       previousDrop = drop;
     });
 
@@ -451,22 +606,21 @@ function composeText(text, boxWidth, boxHeight) {
       maxY = 16;
     }
 
-    const lastLine = lines[lines.length - 1];
-    const caret = {
-      x: lastLine.length ? lineWidth(lastLine) + 18 : blockWidth / 2,
-      baseline: baseline,
+    const caretSlot = slots.find((slot) => slot.index === caretIndex) || slots[slots.length - 1] || {
+      x: blockWidth / 2,
+      baseline,
     };
-
     const block = {
       placed,
-      caret,
+      slots,
+      caret: { x: caretSlot.x, baseline: caretSlot.baseline },
       minX: 0,
       minY,
       width: blockWidth,
       height: Math.max(40, maxY - minY),
     };
     const scale = Math.min(boxWidth / block.width, boxHeight / block.height);
-    const lineCount = lines.filter((line) => line.length).length || 1;
+    const lineCount = lines.filter((line) => line.items.length).length || 1;
     const candidate = { ...block, scale, lineCount };
     if (!best || candidate.scale > best.scale * 1.12 || (candidate.lineCount < best.lineCount && candidate.scale > best.scale * 0.9)) {
       best = candidate;
@@ -484,8 +638,45 @@ function fitBox(w, h) {
   };
 }
 
+function rememberWriting(slots, scale, ox, oy, minX, minY) {
+  const simW = Math.max(2.5, 3.2 * scale);
+  const simH = 158 * scale;
+  const ready = slots.map((slot) => {
+    const simX = ox + (slot.x - minX) * scale;
+    const simY = oy + ((slot.baseline - 150) - minY) * scale;
+    return {
+      index: slot.index,
+      x: simX / simScale,
+      y: simY / simScale,
+      h: simH / simScale,
+      simX,
+      simY,
+      simW,
+      simH,
+    };
+  });
+
+  if (!ready.length) {
+    writingHits = null;
+    return;
+  }
+
+  const chosen = ready.find((slot) => slot.index === caretIndex) || ready[ready.length - 1];
+  caretMark = { x: chosen.simX, y: chosen.simY, w: chosen.simW, h: chosen.simH };
+  writingHits = {
+    slots: ready,
+    bounds: {
+      left: Math.min(...ready.map((slot) => slot.x)),
+      right: Math.max(...ready.map((slot) => slot.x)),
+      top: Math.min(...ready.map((slot) => slot.y)),
+      bottom: Math.max(...ready.map((slot) => slot.y + slot.h)),
+    },
+  };
+}
+
 function rasterizeLetters(w, h) {
   caretMark = null;
+  writingHits = null;
   if (showingSpecimen()) return rasterizeSpecimen(w, h);
   if (!hasInkText()) return rasterizeBlank(w, h);
   return rasterizeTyped(w, h);
@@ -540,13 +731,7 @@ function rasterizeTyped(w, h) {
     maskCtx.restore();
   });
 
-  const caretTop = composed.caret.baseline - 150;
-  caretMark = {
-    x: ox + (composed.caret.x - composed.minX) * scale,
-    y: oy + (caretTop - composed.minY) * scale,
-    w: Math.max(2.5, 3.2 * scale),
-    h: 158 * scale,
-  };
+  rememberWriting(composed.slots || [], scale, ox, oy, composed.minX, composed.minY);
 
   const pixels = maskCtx.getImageData(0, 0, w, h).data;
   const mask = new Uint8Array(w * h);
@@ -613,19 +798,71 @@ function insertText(text) {
     return lower === "\n" || lower === " " || GLYPHS[lower];
   }).join("").toLowerCase();
   if (!clean) return;
-  typed = (typed + clean).replace(/[ ]{2,}/g, " ").slice(0, MAX_TYPED);
+  const chars = [...typed];
+  const at = Math.max(0, Math.min(caretIndex, chars.length));
+  chars.splice(at, 0, ...clean);
+  typed = chars.join("").replace(/[ ]{2,}/g, " ").slice(0, MAX_TYPED);
+  caretIndex = Math.min([...typed].length, at + [...clean].length);
   syncChrome();
   scheduleRebuild(false);
 }
 
 function deleteText() {
-  typed = [...typed].slice(0, -1).join("");
+  const chars = [...typed];
+  if (caretIndex <= 0 || !chars.length) return;
+  const at = Math.min(caretIndex, chars.length);
+  chars.splice(at - 1, 1);
+  typed = chars.join("");
+  caretIndex = at - 1;
   syncChrome();
   scheduleRebuild(false);
 }
 
+function shiftLineDown() {
+  const chars = [...typed];
+  if (!chars.length) return;
+  const at = Math.max(0, Math.min(caretIndex, chars.length));
+  chars.splice(at, 0, "\n");
+  typed = chars.join("").slice(0, MAX_TYPED);
+  caretIndex = Math.min(at, [...typed].length);
+  syncChrome();
+  scheduleRebuild(false);
+}
+
+function placeCaret(clientX, clientY) {
+  if (!keyboardOpen || !writingHits) return false;
+  const rect = canvas.getBoundingClientRect();
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+  const pad = 32;
+  const { slots, bounds } = writingHits;
+  if (x < bounds.left - pad || x > bounds.right + pad || y < bounds.top - pad || y > bounds.bottom + pad) {
+    return false;
+  }
+
+  let best = slots[0];
+  let bestDist = Infinity;
+  slots.forEach((slot) => {
+    const dx = x - slot.x;
+    const dy = y - (slot.y + slot.h / 2);
+    const dist = dx * dx + dy * dy * 3;
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = slot;
+    }
+  });
+
+  caretIndex = best.index;
+  caretMark = { x: best.simX, y: best.simY, w: best.simW, h: best.simH };
+  return true;
+}
+
 function syncChrome() {
+  const custom = hasInkText();
   keyboard.hidden = !keyboardOpen;
+  tryIt.hidden = keyboardOpen && !custom;
+  tryIt.textContent = custom ? "reset" : "try it";
+  tryIt.setAttribute("aria-label", custom ? "Reset to the alphabet" : "Try typing");
 }
 
 function setKeyboard(open) {
@@ -635,7 +872,7 @@ function setKeyboard(open) {
     "aria-label",
     open || /[a-z]/i.test(typed)
       ? `Typing ${typed || "nothing yet"}. Letters are built from tinsel strands.`
-      : "Lowercase alphabet built from tinsel strands. Click to type."
+      : "Lowercase alphabet built from tinsel strands. Click to change the background."
   );
   scheduleRebuild(true);
 }
@@ -813,8 +1050,64 @@ async function loadWind() {
   }
 }
 
+function currentGround(now) {
+  if (!shiftDuration) return ground;
+  const t = Math.min(1, (now - shiftStart) / shiftDuration);
+  if (t >= 1) {
+    ground = { ...groundTo };
+    shiftDuration = 0;
+    return ground;
+  }
+
+  const ease = 1 - (1 - t) ** 3;
+  return {
+    r: groundFrom.r + (groundTo.r - groundFrom.r) * ease,
+    g: groundFrom.g + (groundTo.g - groundFrom.g) * ease,
+    b: groundFrom.b + (groundTo.b - groundFrom.b) * ease,
+  };
+}
+
+function paintGround(now) {
+  const tone = currentGround(now);
+  const css = `rgb(${Math.round(tone.r)}, ${Math.round(tone.g)}, ${Math.round(tone.b)})`;
+  if (css === paintedGround) return;
+  paintedGround = css;
+  document.documentElement.style.backgroundColor = css;
+  document.body.style.backgroundColor = css;
+}
+
+function pickShade() {
+  let next = SHADES[Math.floor(Math.random() * SHADES.length)];
+
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const same =
+      Math.abs(next.r - ground.r) < 2 &&
+      Math.abs(next.g - ground.g) < 2 &&
+      Math.abs(next.b - ground.b) < 2;
+    if (!same) break;
+    next = SHADES[Math.floor(Math.random() * SHADES.length)];
+  }
+
+  return { r: next.r, g: next.g, b: next.b };
+}
+
+function shiftBackground() {
+  const now = performance.now();
+  groundFrom = { ...currentGround(now) };
+  groundTo = pickShade();
+  if (reducedMotion) {
+    ground = { ...groundTo };
+    shiftDuration = 0;
+    paintGround(now);
+    return;
+  }
+  shiftStart = now;
+  shiftDuration = 520;
+}
+
 function frame() {
   windClock += 1;
+  paintGround(performance.now());
   const dpr = window.tinselDpr || 1;
   ctx.setTransform(dpr / simScale, 0, 0, dpr / simScale, 0, 0);
   ctx.clearRect(0, 0, viewWidth * simScale, viewHeight * simScale);
@@ -843,8 +1136,19 @@ function resize() {
 
 window.addEventListener("resize", resize);
 
-canvas.addEventListener("click", () => {
-  setKeyboard(!keyboardOpen);
+canvas.addEventListener("click", (event) => {
+  if (placeCaret(event.clientX, event.clientY)) return;
+  shiftBackground();
+});
+
+tryIt.addEventListener("click", () => {
+  if (hasInkText()) {
+    typed = "";
+    caretIndex = 0;
+    setKeyboard(false);
+    return;
+  }
+  setKeyboard(true);
 });
 
 keyboard.addEventListener("pointerdown", (event) => {
@@ -857,7 +1161,14 @@ keyboard.addEventListener("pointerdown", (event) => {
   else insertText(value);
 });
 
+let bareShift = false;
+
 window.addEventListener("keydown", (event) => {
+  if (event.key === "Shift") {
+    if (!event.repeat) bareShift = keyboardOpen && !event.metaKey && !event.ctrlKey && !event.altKey;
+    return;
+  }
+  if (event.shiftKey) bareShift = false;
   if (!keyboardOpen || event.metaKey || event.ctrlKey || event.altKey) return;
   if (event.key === "Escape") {
     setKeyboard(false);
@@ -882,6 +1193,15 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     insertText(event.key);
   }
+});
+
+window.addEventListener("keyup", (event) => {
+  if (event.key !== "Shift") return;
+  const shiftLine = bareShift;
+  bareShift = false;
+  if (!shiftLine || !keyboardOpen) return;
+  event.preventDefault();
+  shiftLineDown();
 });
 
 window.addEventListener("paste", (event) => {

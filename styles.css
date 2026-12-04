@@ -22,6 +22,35 @@ body {
   cursor: pointer;
 }
 
+#try-it {
+  position: fixed;
+  top: 18px;
+  right: 18px;
+  z-index: 3;
+  appearance: none;
+  border: 0;
+  border-radius: 8px;
+  padding: 9px 14px;
+  background: rgba(255, 252, 246, 0.94);
+  box-shadow: 0 1px 0 rgba(42, 36, 28, 0.2);
+  color: #2a241c;
+  font-family: "Atlas Grotesk Thin", "Atlas Grotesk", sans-serif;
+  font-weight: 100;
+  font-size: 14px;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+#try-it:active {
+  transform: translateY(1px);
+  background: #efe4cf;
+}
+
+#try-it[hidden] {
+  display: none;
+}
+
 #keyboard {
   position: fixed;
   left: 0;
@@ -60,7 +89,10 @@ body {
   background: rgba(255, 252, 246, 0.94);
   box-shadow: 0 1px 0 rgba(42, 36, 28, 0.2);
   color: #2a241c;
-  font: 20px/1 "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif;
+  font-family: "Atlas Grotesk Thin", "Atlas Grotesk", sans-serif;
+  font-weight: 100;
+  font-size: 20px;
+  line-height: 1;
   cursor: pointer;
 }
 
