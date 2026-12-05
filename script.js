@@ -78,7 +78,6 @@ const PUNCT_PATHS = {
 };
 
 const canvas = document.querySelector("#letters");
-const keyboard = document.querySelector("#keyboard");
 const tryIt = document.querySelector("#try-it");
 const ctx = canvas.getContext("2d");
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -102,6 +101,7 @@ let groundTo = { ...PAGE };
 let shiftStart = 0;
 let shiftDuration = 0;
 let paintedGround = "";
+let inkColor = "#2a241c";
 const INK_PROFILES = {};
 const PAIR_GAP = new Map();
 
@@ -626,10 +626,9 @@ function composeText(text, boxWidth, boxHeight) {
 }
 
 function fitBox(w, h) {
-  const keyboardHeight = keyboardOpen ? keyboard.offsetHeight * simScale : 0;
   return {
     width: w,
-    height: Math.max(80, h - keyboardHeight),
+    height: Math.max(80, h),
   };
 }
 
@@ -825,7 +824,7 @@ function shiftLineDown() {
 }
 
 function placeCaret(clientX, clientY) {
-  if (!keyboardOpen || !writingHits) return false;
+  if (!writingHits) return false;
   const rect = canvas.getBoundingClientRect();
   const x = clientX - rect.left;
   const y = clientY - rect.top;
@@ -854,7 +853,6 @@ function placeCaret(clientX, clientY) {
 
 function syncChrome() {
   const custom = hasInkText();
-  keyboard.hidden = !keyboardOpen;
   tryIt.hidden = keyboardOpen && !custom;
   tryIt.classList.toggle("is-reset", custom);
   tryIt.setAttribute("aria-label", custom ? "Reset to the alphabet" : "Try typing");
@@ -1069,6 +1067,10 @@ function paintGround(now) {
   paintedGround = css;
   document.documentElement.style.backgroundColor = css;
   document.body.style.backgroundColor = css;
+  document.documentElement.style.setProperty("--ground", css);
+  const luminance = (0.2126 * tone.r + 0.7152 * tone.g + 0.0722 * tone.b) / 255;
+  inkColor = luminance > 0.62 ? "#2a241c" : "#fffdf8";
+  document.documentElement.style.setProperty("--ink", inkColor);
 }
 
 function isPalettePaper(r, g, b) {
@@ -1194,7 +1196,7 @@ function frame() {
   ropes.forEach(drawRope);
 
   if (keyboardOpen && caretMark && (reducedMotion || Math.floor(windClock / 28) % 2 === 0)) {
-    ctx.fillStyle = "#2a241c";
+    ctx.fillStyle = inkColor;
     ctx.fillRect(caretMark.x, caretMark.y, caretMark.w, caretMark.h);
   }
 
@@ -1217,7 +1219,14 @@ function resize() {
 window.addEventListener("resize", resize);
 
 canvas.addEventListener("click", (event) => {
-  if (placeCaret(event.clientX, event.clientY)) return;
+  if (placeCaret(event.clientX, event.clientY)) {
+    if (!keyboardOpen) setKeyboard(true);
+    return;
+  }
+  if (keyboardOpen) {
+    setKeyboard(false);
+    return;
+  }
   shiftBackground();
 });
 
@@ -1229,16 +1238,6 @@ tryIt.addEventListener("click", () => {
     return;
   }
   setKeyboard(true);
-});
-
-keyboard.addEventListener("pointerdown", (event) => {
-  const key = event.target.closest("button");
-  if (!key) return;
-  event.preventDefault();
-  const value = key.dataset.key;
-  if (value === "backspace") deleteText();
-  else if (value === "done") setKeyboard(false);
-  else insertText(value);
 });
 
 let bareShift = false;
