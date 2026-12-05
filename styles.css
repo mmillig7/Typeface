@@ -7,7 +7,7 @@
 html,
 body {
   height: 100%;
-  background: #f3ead7;
+  background: #fbe5d3;
 }
 
 body {
@@ -27,6 +27,9 @@ body {
   top: 18px;
   right: 18px;
   z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   appearance: none;
   border: 0;
   border-radius: 8px;
@@ -40,6 +43,32 @@ body {
   line-height: 1;
   letter-spacing: 0.04em;
   cursor: pointer;
+}
+
+#try-it .reset-mark {
+  display: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.35;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#try-it.is-reset {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+}
+
+#try-it.is-reset .try-label {
+  display: none;
+}
+
+#try-it.is-reset .reset-mark {
+  display: block;
+  transform: scaleX(-1);
 }
 
 #try-it:active {

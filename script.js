@@ -27,15 +27,16 @@ const SPACE_WIDTH = 100;
 const LINE_GAP = 46;
 const MAX_TYPED = 80;
 
-const PAGE = { r: 243, g: 234, b: 215 };
+const PAGE = { r: 251, g: 229, b: 211 };
+const PALETTE_IMAGE = "_ copy 2.jpeg";
 const SHADES = [
-  [224, 179, 166], [205, 125, 140], [197, 118, 124], [202, 126, 132], [210, 141, 151], [196, 142, 163], [224, 178, 162],
-  [144, 66, 80], [120, 54, 67], [128, 69, 92], [125, 66, 92], [131, 71, 99], [122, 51, 87], [205, 131, 149],
-  [109, 41, 70], [115, 50, 66], [138, 84, 107], [141, 84, 105], [139, 77, 89], [99, 34, 59], [114, 51, 78],
-  [126, 110, 66], [144, 129, 88], [160, 149, 107], [164, 153, 109], [163, 152, 109], [131, 115, 71], [124, 108, 64],
-  [218, 183, 150], [145, 98, 78], [142, 103, 89], [164, 121, 101], [206, 156, 129], [207, 154, 120], [225, 189, 175],
-  [238, 214, 190], [242, 222, 204], [236, 209, 197], [230, 197, 188], [228, 193, 185], [209, 169, 188], [188, 157, 147],
-  [246, 228, 211], [245, 222, 206], [242, 217, 196], [239, 212, 190], [235, 210, 196], [189, 137, 146], [188, 140, 162],
+  [232, 176, 163], [218, 114, 134], [198, 81, 89], [217, 115, 130], [207, 139, 164], [233, 176, 159],
+  [156, 59, 79], [122, 35, 54], [113, 26, 64], [122, 32, 71], [132, 45, 88], [219, 127, 149],
+  [125, 39, 76], [120, 33, 58], [139, 59, 97], [130, 37, 56], [108, 26, 61], [123, 46, 79],
+  [130, 111, 60], [146, 126, 75], [148, 133, 72], [146, 130, 71], [135, 114, 64], [125, 106, 55],
+  [227, 182, 145], [145, 83, 60], [126, 66, 50], [209, 132, 95], [219, 152, 115], [233, 187, 174],
+  [243, 212, 184], [248, 222, 201], [239, 195, 181], [234, 182, 170], [216, 164, 187], [195, 158, 147],
+  [251, 229, 211], [250, 216, 197], [250, 208, 174], [243, 209, 190], [202, 136, 149], [199, 140, 165],
 ].map(([r, g, b]) => ({ r, g, b }));
 
 const GLYPHS = {
@@ -101,7 +102,8 @@ let groundTo = { ...PAGE };
 let shiftStart = 0;
 let shiftDuration = 0;
 let paintedGround = "";
-const T_KERN = new Map();
+const INK_PROFILES = {};
+const PAIR_GAP = new Map();
 
 prepareGlyphs();
 
@@ -162,44 +164,37 @@ function edgeAt(profile, side, rise) {
 }
 
 function buildTKerning() {
-  const profiles = {};
   Object.entries(GLYPHS).forEach(([character, glyph]) => {
-    profiles[character] = glyphInk(glyph);
-  });
-  const stem = profiles.t;
-  const target = 20;
-  Object.keys(GLYPHS).forEach((next) => {
-    let nearest = Infinity;
-    for (let rise = -90; rise <= 230; rise += 3) {
-      const right = edgeAt(stem, "right", rise);
-      const left = edgeAt(profiles[next], "left", rise);
-      if (right == null || left == null) continue;
-      nearest = Math.min(nearest, right + left);
-    }
-    if (!Number.isFinite(nearest)) return;
-    // A large nearest gap is the empty air under the crossbar, not a real
-    // collision. Pulling those letters in jammed them against the t.
-    // h meets the bar itself, and that spacing stays.
-    if (nearest > 40) return;
-    let adjust = target - LETTER_GAP - nearest;
-    if (adjust > 0) adjust = 0;
-    if (adjust < -110) adjust = -110;
-    if (adjust <= -1) T_KERN.set(next, adjust);
+    INK_PROFILES[character] = glyphInk(glyph);
   });
 }
 
+function minBearing(prev, next) {
+  const left = INK_PROFILES[prev];
+  const right = INK_PROFILES[next];
+  let nearest = Infinity;
+  for (let rise = -120; rise <= 280; rise += 2) {
+    const rightEdge = edgeAt(left, "right", rise);
+    const leftEdge = edgeAt(right, "left", rise);
+    if (rightEdge == null || leftEdge == null) continue;
+    nearest = Math.min(nearest, rightEdge + leftEdge);
+  }
+  return nearest;
+}
+
 function letterGap(prev, next) {
-  let adjust = 0;
-  if (prev.char === "t") {
-    // Letters that reach the crossbar, like h, keep the fitted gap.
-    // Every other letter sits past the end of the bar so the tinsel clears.
-    adjust = T_KERN.has(next.char) ? T_KERN.get(next.char) : next.glyph.punct ? 0 : 56;
+  const key = prev.char + next.char;
+  if (PAIR_GAP.has(key)) return PAIR_GAP.get(key);
+
+  const punct = prev.glyph.punct || next.glyph.punct;
+  const base = punct ? 14 : LETTER_GAP;
+  let gap = base;
+  if (prev.char === "t" || next.char === "t") {
+    const bearing = minBearing(prev.char, next.char);
+    if (Number.isFinite(bearing)) gap = (punct ? 30 : 54) - bearing;
   }
-  if (next.char === "t" && prev.char !== "h" && !prev.glyph.punct) {
-    adjust += 52;
-  }
-  const base = prev.glyph.punct || next.glyph.punct ? 14 : LETTER_GAP;
-  return base + adjust;
+  PAIR_GAP.set(key, gap);
+  return gap;
 }
 
 function hash(n) {
@@ -861,7 +856,7 @@ function syncChrome() {
   const custom = hasInkText();
   keyboard.hidden = !keyboardOpen;
   tryIt.hidden = keyboardOpen && !custom;
-  tryIt.textContent = custom ? "reset" : "try it";
+  tryIt.classList.toggle("is-reset", custom);
   tryIt.setAttribute("aria-label", custom ? "Reset to the alphabet" : "Try typing");
 }
 
@@ -1076,7 +1071,92 @@ function paintGround(now) {
   document.body.style.backgroundColor = css;
 }
 
+function isPalettePaper(r, g, b) {
+  return r > 236 && g > 230 && b > 220 && Math.max(r, g, b) - Math.min(r, g, b) < 28;
+}
+
+function paletteRuns(scores, threshold) {
+  const runs = [];
+  let start = -1;
+  scores.forEach((score, index) => {
+    if (score > threshold && start < 0) start = index;
+    if (score <= threshold && start >= 0) {
+      runs.push([start, index - 1]);
+      start = -1;
+    }
+  });
+  if (start >= 0) runs.push([start, scores.length - 1]);
+  return runs;
+}
+
+function readPalette(image) {
+  const sample = document.createElement("canvas");
+  sample.width = image.naturalWidth;
+  sample.height = image.naturalHeight;
+  const sampleCtx = sample.getContext("2d", { willReadFrequently: true });
+  sampleCtx.drawImage(image, 0, 0);
+  const { data, width, height } = sampleCtx.getImageData(0, 0, sample.width, sample.height);
+  const at = (x, y) => {
+    const index = (y * width + x) * 4;
+    return [data[index], data[index + 1], data[index + 2]];
+  };
+
+  const columns = [];
+  for (let x = 0; x < width; x += 1) {
+    let paper = 0;
+    for (let y = 0; y < height; y += 3) if (isPalettePaper(...at(x, y))) paper += 1;
+    columns.push(paper);
+  }
+  const rows = [];
+  for (let y = 0; y < height; y += 1) {
+    let paper = 0;
+    for (let x = 0; x < width; x += 3) if (isPalettePaper(...at(x, y))) paper += 1;
+    rows.push(paper);
+  }
+
+  const gaps = (gutters) => gutters.slice(0, -1).map((gutter, index) => [gutter[1] + 1, gutters[index + 1][0] - 1]);
+  const swatches = [];
+  gaps(paletteRuns(rows, (width / 3) * 0.45)).forEach(([y0, y1]) => {
+    gaps(paletteRuns(columns, (height / 3) * 0.55)).forEach(([x0, x1]) => {
+      const cx = Math.round((x0 + x1) / 2);
+      const cy = Math.round((y0 + y1) / 2);
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let count = 0;
+      for (let y = cy - 8; y <= cy + 8; y += 1) {
+        for (let x = cx - 8; x <= cx + 8; x += 1) {
+          const [pr, pg, pb] = at(x, y);
+          r += pr;
+          g += pg;
+          b += pb;
+          count += 1;
+        }
+      }
+      swatches.push({ r: Math.round(r / count), g: Math.round(g / count), b: Math.round(b / count) });
+    });
+  });
+  return swatches;
+}
+
+function loadPalette() {
+  const image = new Image();
+  image.onload = () => {
+    try {
+      const swatches = readPalette(image);
+      if (swatches.length < 6) return;
+      SHADES.splice(0, SHADES.length, ...swatches);
+    } catch (error) {
+      console.error(error);
+    }
+  };
+  image.src = PALETTE_IMAGE;
+}
+
+loadPalette();
+
 function pickShade() {
+  if (!SHADES.length) return { ...PAGE };
   let next = SHADES[Math.floor(Math.random() * SHADES.length)];
 
   for (let attempt = 0; attempt < 6; attempt += 1) {

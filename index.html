@@ -4,11 +4,17 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Typeface</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=palette-swatches">
 </head>
 <body>
   <canvas id="letters" aria-label="Lowercase alphabet built from tinsel strands. Click to change the background."></canvas>
-  <button type="button" id="try-it">try it</button>
+  <button type="button" id="try-it" aria-label="Try typing">
+    <span class="try-label">try it</span>
+    <svg class="reset-mark" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M3.4 12a8.6 8.6 0 1 0 2.5-6.1L3.2 8.4"/>
+      <path d="M3.2 3.4v5h5"/>
+    </svg>
+  </button>
   <div id="keyboard" hidden>
     <div class="key-row">
       <button type="button" data-key="q">q</button>
@@ -99,7 +105,7 @@
   <path class="cls-1" d="M762.76,129.86c-11.32,22.19-36.24,29.62-60.78,34.9l7.49-27.66c2.89-10.69,8.45-20.19,15.53-28.51,10.24-9.46,27.91-14.53,36.61-6.78,6.13,5.46,5.19,18.66,1.15,28.06Z"/>
 </svg>
   </div>
-  <p class="sr-only">The lowercase alphabet is built from strands of tinsel laid along each stroke. The letters stay in place while the tinsel shifts with the current wind. Click the screen to shift the background to a new shade. Use the try it button to type your own words in the typeface. With the keyboard open, click anywhere in the writing, then press the shift key to move the following text onto the next line. After you type, the button becomes reset and returns to the alphabet.</p>
-  <script src="script.js"></script>
+  <p class="sr-only">The lowercase alphabet is built from strands of tinsel laid along each stroke. The letters stay in place while the tinsel shifts with the current wind. Click the screen to shift the background to a new shade. Use the try it button to type your own words in the typeface. With the keyboard open, click anywhere in the writing, then press the shift key to move the following text onto the next line. After you type, the button becomes a reset arrow and returns to the alphabet.</p>
+  <script src="script.js?v=t-fit-2"></script>
 </body>
 </html>
