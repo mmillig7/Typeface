@@ -27,17 +27,12 @@ const SPACE_WIDTH = 100;
 const LINE_GAP = 46;
 const MAX_TYPED = 80;
 
-const PAGE = { r: 251, g: 229, b: 211 };
-const PALETTE_IMAGE = "_ copy 2.jpeg";
-const SHADES = [
-  [232, 176, 163], [218, 114, 134], [198, 81, 89], [217, 115, 130], [207, 139, 164], [233, 176, 159],
-  [156, 59, 79], [122, 35, 54], [113, 26, 64], [122, 32, 71], [132, 45, 88], [219, 127, 149],
-  [125, 39, 76], [120, 33, 58], [139, 59, 97], [130, 37, 56], [108, 26, 61], [123, 46, 79],
-  [130, 111, 60], [146, 126, 75], [148, 133, 72], [146, 130, 71], [135, 114, 64], [125, 106, 55],
-  [227, 182, 145], [145, 83, 60], [126, 66, 50], [209, 132, 95], [219, 152, 115], [233, 187, 174],
-  [243, 212, 184], [248, 222, 201], [239, 195, 181], [234, 182, 170], [216, 164, 187], [195, 158, 147],
-  [251, 229, 211], [250, 216, 197], [250, 208, 174], [243, 209, 190], [202, 136, 149], [199, 140, 165],
-].map(([r, g, b]) => ({ r, g, b }));
+const SHADES = ["EAD7C1", "835059", "6B3642", "C28695", "713756", "5B263B", "BF8185", "8E815D", "80744D"].map((hex) => ({
+  r: parseInt(hex.slice(0, 2), 16),
+  g: parseInt(hex.slice(2, 4), 16),
+  b: parseInt(hex.slice(4, 6), 16),
+}));
+const PAGE = { ...SHADES[0] };
 
 const GLYPHS = {
   a: { outlines: [11], holes: [34], x: 0, top: 83.5, w: 136.9, h: 209, baseline: TOP_BASELINE },
@@ -102,6 +97,8 @@ let shiftStart = 0;
 let shiftDuration = 0;
 let paintedGround = "";
 let inkColor = "#2a241c";
+let shadeDeck = [];
+let lastShade = null;
 const INK_PROFILES = {};
 const PAIR_GAP = new Map();
 
@@ -1155,22 +1152,37 @@ function loadPalette() {
   image.src = PALETTE_IMAGE;
 }
 
-loadPalette();
+function sameShade(a, b) {
+  return a && b && a.r === b.r && a.g === b.g && a.b === b.b;
+}
+
+function refillShadeDeck(avoid) {
+  shadeDeck = SHADES.map((shade) => ({ ...shade }));
+  for (let i = shadeDeck.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shadeDeck[i], shadeDeck[j]] = [shadeDeck[j], shadeDeck[i]];
+  }
+  if (avoid && shadeDeck.length > 1 && sameShade(shadeDeck[0], avoid)) {
+    const swap = 1 + Math.floor(Math.random() * (shadeDeck.length - 1));
+    [shadeDeck[0], shadeDeck[swap]] = [shadeDeck[swap], shadeDeck[0]];
+  }
+}
 
 function pickShade() {
   if (!SHADES.length) return { ...PAGE };
-  let next = SHADES[Math.floor(Math.random() * SHADES.length)];
+  if (!shadeDeck.length) refillShadeDeck(lastShade);
+  const next = shadeDeck.shift();
+  lastShade = next;
+  return { ...next };
+}
 
-  for (let attempt = 0; attempt < 6; attempt += 1) {
-    const same =
-      Math.abs(next.r - ground.r) < 2 &&
-      Math.abs(next.g - ground.g) < 2 &&
-      Math.abs(next.b - ground.b) < 2;
-    if (!same) break;
-    next = SHADES[Math.floor(Math.random() * SHADES.length)];
-  }
-
-  return { r: next.r, g: next.g, b: next.b };
+refillShadeDeck();
+{
+  const opening = shadeDeck.shift();
+  lastShade = opening;
+  ground = { ...opening };
+  groundFrom = { ...opening };
+  groundTo = { ...opening };
 }
 
 function shiftBackground() {
